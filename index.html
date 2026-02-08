@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>🏴‍☠️ QR Treasure Hunt</title>
+
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+<script src="https://unpkg.com/html5-qrcode"></script>
+
+<style>
+body{
+  font-family: Arial, sans-serif;
+  background:#f4f4f4;
+  text-align:center;
+  padding:30px;
+}
+input,select,button{
+  padding:10px;
+  margin:6px;
+  font-size:16px;
+}
+#game,#rankingBox{display:none;}
+#reader{margin:auto;width:300px;}
+</style>
+</head>
+
+<body>
+
+<h1>🏴‍☠️ Treasure Hunt QR</h1>
+
+<div id="login">
+  <input id="name" placeholder="👤 Jugador"><br>
+  <input id="team" placeholder="👥 Equipo"><br>
+  <select id="route">
+    <option value="">🗺️ Selecciona ruta</option>
+    <option value="A">Ruta A</option>
+    <option value="B">Ruta B</option>
+  </select><br>
+  <button onclick="startGame()">🚀 Start game</button>
+</div>
+
+<div id="game">
+  <h2 id="playerInfo"></h2>
+  <p id="time">⏱️ Tiempo: 0 s</p>
+  <p id="points">⭐ Puntos: 0</p>
+
+  <input id="qrInput" placeholder="📷 Código QR">
+  <button onclick="scanQR()">📩 Enviar QR</button>
+
+  <div id="reader"></div>
+  <button onclick="startScanner()">📸 Activar cámara</button>
+  <button onclick="stopScanner()">⛔ Detener cámara</button>
+
+  <h3>🧩 Pista</h3>
+  <div id="clue"></div>
+
+  <h3>🏆 Logros</h3>
+  <ul id="trophies"></ul>
+</div>
+
+<div id="rankingBox">
+  <h2>🏅 Ranking</h2>
+  <ol id="ranking"></ol>
+</div>
+
+<script>
+/* 🔥 FIREBASE */
+firebase.initializeApp({
+  apiKey:"AIzaSyCnbWVep308i-Bo12xeJJoo_VFPd9RJoOI",
+  authDomain:"qr-treasure-game.firebaseapp.com",
+  projectId:"qr-treasure-game"
+});
+const db=firebase.firestore();
+
+/* 🎮 VARIABLES */
+let player="",team="",route="";
+let startTime=0,finished=false,scanner=null;
+let points=0;
+
+/* 🗺️ RUTAS */
+const ROUTES={
+  A:["QR1","QR2","QR3","QR4","QR5","QR6","QR7"],
+  B:["QR7","QR6","QR5","QR4","QR3","QR2","QR1"]
+};
+
+/* 🧩 PISTAS */
+const clues={
+  QR1:"🌲 Estos baños están bloqueados por un árbol, ahora son almacén",
+  QR2:"☕ Esta cafetería tiene potencia, lástima que esté en obra negra",
+  QR3:"🐔 Aquí murió la gallina Claudio",
+  QR4:"🗼 Esta torre se supone que da señal a Pirgua",
+  QR5:"🌊 La vecina tenía un lago… ahora está seco",
+  QR6:"🗿 Esas piedras en medio… ¿por qué estarán ahí?",
+  QR7:"🌳 Este tronco es enorme, ¿qué tan grande fue antes?",
+  QR8_FINAL:"🏁 ¡Meta final alcanzada!",
+
+  BONUS_50:"🌟 Bonus secreto: +50 puntos",
+  BONUS_30:"🌟 Bonus secreto: +30 puntos",
+  WINNER_1:"⭐ Ganador oculto: +20 puntos",
+  WINNER_2:"⭐ Ganador oculto: +20 puntos",
+  WINNER_3:"⭐ Ganador oculto: +20 puntos"
+};
+
+/* 🏆 TROFEOS */
+const trophyNames={
+  QR1:"🌲 Explorador",
+  QR2:"☕ Cafetero",
+  QR3:"🐔 Testigo",
+  QR4:"🗼 Conectado",
+  QR5:"🌊 Nostálgico",
+  QR6:"🗿 Curioso",
+  QR7:"🌳 Leñador",
+  QR8_FINAL:"🏁 Finalista",
+  BONUS_50:"🌟 Bonus",
+  BONUS_30:"🌟 Bonus",
+  WINNER_1:"⭐ Winner",
+  WINNER_2:"⭐ Winner",
+  WINNER_3:"⭐ Winner"
+};
+
+/* 🚀 INICIO */
+function startGame(){
+  const nameInput=document.getElementById("name");
+  const teamInput=document.getElementById("team");
+  const routeInput=document.getElementById("route");
+
+  player=nameInput.value.trim();
+  team=teamInput.value.trim();
+  route=routeInput.value;
+
+  if(!player||!team||!route){
+    alert("⚠️ Completa todos los campos");
+    return;
+  }
+
+  startTime=Date.now();
+  points=0;
+
+  db.collection("games").doc(player).set({
+    player,team,route,
+    trophies:[],
+    points:0,
+    finished:false,
+    time:0
+  });
+
+  login.style.display="none";
+  game.style.display="block";
+  playerInfo.innerText=`👤 ${player} | 👥 ${team} | 🗺️ Ruta ${route}`;
+  setInterval(updateTime,1000);
+}
+
+/* ⏱️ TIEMPO */
+function updateTime(){
+  if(finished) return;
+  const sec=Math.floor((Date.now()-startTime)/1000);
+  const penalty=Math.floor(sec/30);
+  time.innerText=`⏱️ Tiempo: ${sec}s`;
+  pointsEl=document.getElementById("points");
+  pointsEl.innerText=`⭐ Puntos: ${Math.max(points-penalty,0)}`;
+}
+
+/* 📷 ESCANEO */
+function scanQR(){
+  if(finished) return;
+  const qr=document.getElementById("qrInput").value.trim();
+  if(!qr) return;
+
+  const ref=db.collection("games").doc(player);
+
+  if(qr==="BONUS_50"||qr==="BONUS_30"||qr.startsWith("WINNER")){
+    ref.get().then(doc=>{
+      const t=doc.data().trophies||[];
+      const count=t.filter(x=>x===qr).length;
+
+      if(qr==="BONUS_50"&&count>=4) return alert("❌ BONUS_50 agotado");
+      if(qr==="BONUS_30"&&count>=2) return alert("❌ BONUS_30 agotado");
+      if(qr.startsWith("WINNER")&&count>=1) return alert("❌ Winner ya usado");
+
+      t.push(qr);
+      points+=30;
+      ref.update({trophies:t,points});
+      document.getElementById("clue").innerText=clues[qr];
+      renderTrophies(t);
+    });
+    return;
+  }
+
+  ref.get().then(doc=>{
+    const data=doc.data();
+    const expected=ROUTES[data.route][data.trophies.length];
+
+    if(qr==="QR8_FINAL"){
+      if(data.trophies.length!==ROUTES[data.route].length){
+        alert("⛔ Faltan pistas");
+        return;
+      }
+      finished=true;
+      const sec=Math.floor((Date.now()-startTime)/1000);
+      const penalty=Math.floor(sec/30);
+      ref.update({
+        finished:true,
+        time:sec,
+        points:Math.max(points-penalty,0)
+      });
+      document.getElementById("rankingBox").style.display="block";
+      loadRanking();
+      return;
+    }
+
+    if(qr!==expected){
+      alert("❌ QR incorrecto");
+      return;
+    }
+
+    data.trophies.push(qr);
+    points+=10;
+    ref.update({trophies:data.trophies,points});
+    document.getElementById("clue").innerText=clues[qr];
+    renderTrophies(data.trophies);
+  });
+}
+
+/* 🏆 */
+function renderTrophies(list){
+  const ul=document.getElementById("trophies");
+  ul.innerHTML="";
+  list.forEach(t=>{
+    const li=document.createElement("li");
+    li.innerText=trophyNames[t];
+    ul.appendChild(li);
+  });
+}
+
+/* 🏅 */
+async function loadRanking(){
+  const list=document.getElementById("ranking");
+  list.innerHTML="";
+  const snap=await db.collection("games").where("finished","==",true).get();
+  const arr=[];
+  snap.forEach(d=>arr.push(d.data()));
+  arr.sort((a,b)=>b.points-a.points)
+     .forEach(p=>{
+       const li=document.createElement("li");
+       li.innerText=`🏆 ${p.team} - ${p.player} ⭐ ${p.points}`;
+       list.appendChild(li);
+     });
+}
+
+/* 📸 */
+function startScanner(){
+  scanner=new Html5Qrcode("reader");
+  scanner.start({facingMode:"environment"},{fps:10,qrbox:250},qr=>{
+    document.getElementById("qrInput").value=qr;
+    scanQR();
+  });
+}
+function stopScanner(){if(scanner) scanner.stop();}
+</script>
+
+</body>
+</html>
+<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
